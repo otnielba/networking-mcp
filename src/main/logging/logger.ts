@@ -23,6 +23,7 @@ export type ActionEvent =
   | 'TOOL_CALL'
   | 'TRAY_READY'
   | 'CLIENT_CONNECT'
+  | 'LEGACY_PROFILE_MIGRATED'
   // Browser session lifecycle (S1) and engine (S2)
   | 'SESSION_LAUNCH'
   | 'SESSION_AUTHENTICATED'

@@ -8,6 +8,7 @@ import { writeClientConfig } from './clients/claude-config'
 import { SessionManager, type SessionStatus } from './session-manager'
 import { JobQueue } from '../core/queue'
 import { openStore, type Store } from './storage/db'
+import { migrateLegacyProfile } from './migrate-legacy-profile'
 
 // Tray-first app: no main window, no dock icon. The React tray screens arrive in
 // a later section; for now this proves the daemon boots, serves MCP, and can log
@@ -18,11 +19,24 @@ let daemon: DaemonServer | null = null
 let session: SessionManager | null = null
 let store: Store | null = null
 let dashboard: BrowserWindow | null = null
+let cacheSweep: ReturnType<typeof setInterval> | null = null
+
+/** How often the long-running daemon purges expired cache rows. */
+const CACHE_SWEEP_INTERVAL_MS = 6 * 60 * 60 * 1000
 
 async function bootstrap(): Promise<void> {
   if (process.platform === 'darwin') app.dock?.hide()
 
   registerDashboardIpc()
+
+  // First run after the linkedin-mcp → networking-mcp rename: carry the old
+  // install's authenticated profile (and log history) into the new userData dir
+  // so the user isn't silently logged out. No-op once migrated; never fatal.
+  try {
+    migrateLegacyProfile(app.getPath('appData'), app.getPath('userData'))
+  } catch (err) {
+    logger.error({ err: String(err) }, 'legacy profile migration failed (continuing; user may need to reconnect)')
+  }
 
   // Local SQLite (cache + action log). Persist every action-log event so the
   // tray Logs screen survives restarts. A storage failure must not stop the
@@ -30,6 +44,10 @@ async function bootstrap(): Promise<void> {
   try {
     store = openStore(join(app.getPath('userData'), 'networking-mcp.db'))
     setActionSink((event, fields, ts) => store?.logEvent(event, fields, ts))
+    // openStore purges expired cache rows on open; the daemon can run for days,
+    // so also sweep on an interval to keep the cache (and file) from drifting up.
+    cacheSweep = setInterval(() => store?.sweepExpiredCache(), CACHE_SWEEP_INTERVAL_MS)
+    cacheSweep.unref?.()
   } catch (err) {
     logger.error({ err: String(err) }, 'failed to open SQLite store (continuing without cache/log persistence)')
     store = null
@@ -193,6 +211,10 @@ app.on('before-quit', async (e) => {
       timeout
     ])
     setActionSink(null)
+    if (cacheSweep) {
+      clearInterval(cacheSweep)
+      cacheSweep = null
+    }
     try {
       store?.close()
     } catch {

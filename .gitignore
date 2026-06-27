@@ -1,0 +1,18 @@
+node_modules/
+out/
+dist/
+.vite/
+*.log
+.DS_Store
+.env
+.env.*
+*.tsbuildinfo
+
+# Real scraped data (other people's personal data) — local corpus for offline
+# parser/selector dev; not committed. Tests use synthetic fixtures instead.
+fixtures/profiles/
+fixtures/search/
+
+# Markdown docs are local-only; only the root README.md is published.
+*.md
+!/README.md

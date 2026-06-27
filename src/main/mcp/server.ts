@@ -22,10 +22,29 @@ import { registerReadConversation } from './tools/read-conversation'
  * One instance is created per client session (the documented Streamable HTTP
  * pattern); all instances share the same AppDeps singletons.
  */
+/**
+ * Server-level guidance sent to the client on connect (MCP `instructions`). Two
+ * behaviours we want across every tool: keep responses results-first (the user
+ * reported play-by-play narration of tool calls as noise), and prefer the
+ * structured search filters over keyword matching for category queries (keyword
+ * search is literal and noisy). Kept short on purpose — long instructions get
+ * ignored.
+ */
+const SERVER_INSTRUCTIONS = `Networking MCP exposes read-only tools over the user's own professional-network session.
+
+Style — be concise and results-first:
+- Do NOT narrate intermediate steps, name the specific tools you call, or explain filter-resolution mechanics. The user wants the answer, not a play-by-play.
+- Present the final result as a clean list and stop. Only surface a tool limitation when it actually blocks the request.
+
+Choosing search filters — prefer STRUCTURED filters over keywords:
+- For a category/segment query (e.g. "cyber companies in Israel", "fintech startups in London"), put the segment in the \`industry\` filter and the place in \`location\` (and use \`companySize\` when relevant) — do NOT put the category in \`keywords\`. Keyword search matches the literal string and returns noise (multinationals with a local office, consultancies, job boards).
+- Reserve \`keywords\` for a specific company/person name, or a niche with no matching industry.
+- For people, prefer \`title\` / \`currentCompany\` / \`location\` / \`network\` over stuffing everything into \`keywords\`.`
+
 function buildMcpServer(deps: AppDeps): McpServer {
   const server = new McpServer(
     { name: APP_NAME, version: APP_VERSION },
-    { capabilities: { logging: {} } }
+    { capabilities: { logging: {} }, instructions: SERVER_INSTRUCTIONS }
   )
   registerPing(server)
   registerGetProfile(server, deps)

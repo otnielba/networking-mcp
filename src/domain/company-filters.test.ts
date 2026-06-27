@@ -37,6 +37,11 @@ describe('resolveIndustry', () => {
     expect(resolveIndustry('fintech')).toBe(43)
     expect(resolveIndustry('venture capital')).toBe(106)
   })
+  it('resolves cyber-security phrasings to "Computer & Network Security" (118)', () => {
+    for (const term of ['cyber', 'cybersecurity', 'cyber security', 'infosec', 'information security', 'network security']) {
+      expect(resolveIndustry(term)).toBe(118)
+    }
+  })
   it('returns null for nonsense', () => {
     expect(resolveIndustry('underwater basket weaving')).toBeNull()
   })

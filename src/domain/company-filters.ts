@@ -222,6 +222,10 @@ const INDUSTRY_ALIASES: Readonly<Record<string, number>> = {
   saas: 4,
   cybersecurity: 118,
   'cyber security': 118,
+  cyber: 118,
+  infosec: 118,
+  'information security': 118,
+  'network security': 118,
   healthcare: 14
 }
 

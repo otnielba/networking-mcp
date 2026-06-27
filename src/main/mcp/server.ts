@@ -16,6 +16,7 @@ import { registerGetMutualConnections } from './tools/get-mutual-connections'
 import { registerGetFeed } from './tools/get-feed'
 import { registerListConversations } from './tools/list-conversations'
 import { registerReadConversation } from './tools/read-conversation'
+import { registerSendMessage } from './tools/send-message'
 
 /**
  * Builds a fresh MCP server instance with all tools registered.
@@ -30,7 +31,7 @@ import { registerReadConversation } from './tools/read-conversation'
  * search is literal and noisy). Kept short on purpose — long instructions get
  * ignored.
  */
-const SERVER_INSTRUCTIONS = `Networking MCP exposes read-only tools over the user's own professional-network session.
+const SERVER_INSTRUCTIONS = `Networking MCP exposes tools over the user's own professional-network session. All are read-only except send_message, which writes. send_message shows the user its OWN confirmation dialog — so do not add your own "shall I send?" question in chat; just call it and let the dialog gate the send.
 
 Style — be concise and results-first:
 - Do NOT narrate intermediate steps, name the specific tools you call, or explain filter-resolution mechanics. The user wants the answer, not a play-by-play.
@@ -55,6 +56,7 @@ function buildMcpServer(deps: AppDeps): McpServer {
   registerGetFeed(server, deps)
   registerListConversations(server, deps)
   registerReadConversation(server, deps)
+  registerSendMessage(server, deps)
   return server
 }
 

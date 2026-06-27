@@ -102,6 +102,94 @@ export async function collectConversations(
   }
 }
 
+export interface SendResult {
+  state: PageState
+  /**
+   * Best-effort send confirmation. true = we observed the compose box clear after
+   * clicking Send (the message left the box); false = we reached the compose box
+   * but could not confirm delivery; the `reason` says where it stopped.
+   */
+  sent: boolean
+  reason?: string
+}
+
+/**
+ * Send a 1:1 message to a profile by driving the UI the way a human does — open
+ * the profile, click its "Message" button, type into the compose overlay, click
+ * Send. This is the project's first WRITE op: unlike the read surfaces (navigate +
+ * intercept a response), there is no forgeable endpoint we trust, so we generate
+ * genuine user-like input events instead of POSTing a forged Voyager mutation
+ * (which would need the rotating CSRF token + mailboxUrn and read as a bot).
+ *
+ * The caller is responsible for human approval BEFORE invoking this (the tool
+ * elicits confirmation); this op just performs the already-approved send.
+ *
+ * Fragile by nature (it depends on LinkedIn's compose DOM). We use role/text
+ * locators with class fallbacks and fail loud — a missing Message button (e.g. you
+ * can't message this person without InMail) returns `sent:false` with a reason,
+ * never a silent success.
+ */
+export async function sendDirectMessage(page: Page, profileUrl: string, text: string): Promise<SendResult> {
+  try {
+    await page.goto(profileUrl, { waitUntil: 'domcontentloaded' })
+    let state = classifyUrl(page.url())
+    if (state !== 'AUTHENTICATED') return { state, sent: false, reason: `Profile page state was ${state}.` }
+
+    await humanPause(page, 800)
+
+    // The profile's "Message" control is an <a> linking to
+    // `/messaging/compose/?recipient=<urn>` — NOT a button. LinkedIn's class names
+    // are hashed and rotate, and a direct click is intercepted by the sticky action
+    // bar, so we read the href and navigate to it (stable, and the recipient urn in
+    // the url pins the right person). Its absence means we can't DM this profile
+    // (not connected / InMail only).
+    const composeLink = page.locator('a[href*="/messaging/compose/"]').first()
+    const href = await composeLink.getAttribute('href').catch(() => null)
+    if (!href) {
+      return { state, sent: false, reason: 'No "Message" link on this profile — you may not be able to message this person directly (not connected, or they require InMail).' }
+    }
+    await page.goto(href.startsWith('http') ? href : LINKEDIN + href, { waitUntil: 'domcontentloaded' })
+    state = classifyUrl(page.url())
+    if (state !== 'AUTHENTICATED') return { state, sent: false, reason: `Compose page state was ${state}.` }
+    await humanPause(page, 700)
+
+    // The compose form's editable body (role=textbox "Write a message…").
+    const box = page
+      .getByRole('textbox', { name: /write a message/i })
+      .or(page.locator('div.msg-form__contenteditable[contenteditable="true"]'))
+      .first()
+    await box.waitFor({ state: 'visible', timeout: 10_000 })
+    await humanPause(page, 500)
+    await box.click()
+
+    // Type with per-key delay so the input cadence reads human, not pasted.
+    await page.keyboard.type(text, { delay: 35 + Math.random() * 45 })
+    await humanPause(page, 700)
+
+    const sendBtn = page
+      .getByRole('button', { name: /^Send$/i })
+      .or(page.locator('button.msg-form__send-button, button[type="submit"].msg-form__send-button'))
+      .first()
+    await sendBtn.waitFor({ state: 'visible', timeout: 5_000 })
+    if (await sendBtn.isDisabled().catch(() => false)) {
+      return { state, sent: false, reason: 'Compose box reached but the Send button stayed disabled (the text may not have registered).' }
+    }
+    await sendBtn.click()
+
+    // Confirm best-effort: after a successful send LinkedIn clears the compose box.
+    // Poll for it to empty rather than fixed-sleeping.
+    let cleared = false
+    for (let i = 0; i < 12 && !cleared; i++) {
+      await humanPause(page, 300)
+      const current = (await box.textContent().catch(() => null)) ?? ''
+      if (current.trim() === '') cleared = true
+    }
+    return { state, sent: cleared, reason: cleared ? undefined : 'Clicked Send but could not confirm the compose box cleared — verify in the app.' }
+  } catch (err) {
+    return { state: 'UNKNOWN', sent: false, reason: `Send failed: ${err instanceof Error ? err.message : String(err)}` }
+  }
+}
+
 /** A thread's message history call (rotating queryId, so we match the response body, not the url). */
 const THREAD_MESSAGES_RE = /messengerMessages(BySyncToken|ByConversation|ByAnchorTimestamp)/
 

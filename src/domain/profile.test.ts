@@ -8,8 +8,26 @@ import {
   deriveSlug,
   canonicalProfileUrl,
   cleanText,
+  degreeFromTopCard,
   type RawProfile
 } from './profile'
+
+describe('degreeFromTopCard', () => {
+  it('reads a bare ordinal badge', () => {
+    expect(degreeFromTopCard(['1st'])).toBe(1)
+    expect(degreeFromTopCard(['2nd'])).toBe(2)
+    expect(degreeFromTopCard(['3rd'])).toBe(3)
+  })
+  it('reads a bulleted badge among other lines', () => {
+    expect(degreeFromTopCard(['Engineer at Acme', '· 1st', 'Tel Aviv, Israel'])).toBe(1)
+  })
+  it('is undefined when no badge is present (self / out-of-network / localized)', () => {
+    expect(degreeFromTopCard(['VP Engineering', 'San Francisco'])).toBeUndefined()
+  })
+  it('does not mistake a number inside a long headline for a degree', () => {
+    expect(degreeFromTopCard(['Top 1st place hackathon winner and serial founder builder'])).toBeUndefined()
+  })
+})
 
 // Real captured experience/education card text (Hebrew UI), bidi marks intact —
 // from a live get_profile inspection. Exercises localized section titles, the

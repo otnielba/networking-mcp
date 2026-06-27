@@ -35,7 +35,7 @@ charging money, collecting data, or promoting this publicly.
 
 - Runs locally as an Electron tray daemon.
 - Opens a real headed browser profile owned by the user.
-- Exposes read-focused tools through Model Context Protocol.
+- Exposes read tools, plus one gated write tool (send a message), through Model Context Protocol.
 - Connects to desktop MCP clients through a local stdio bridge.
 - Stores cache and logs locally in SQLite.
 - Avoids exported cookies, hosted scraping infrastructure, and cloud storage.
@@ -46,12 +46,12 @@ charging money, collecting data, or promoting this publicly.
 - It does not bypass login, checkpoints, or access controls.
 - It does not store passwords.
 - It does not ship a public installer yet.
-- It does not currently implement write actions such as sending messages.
+- It does not send messages to anyone other than a 1st-degree connection, and not without the user confirming the recipient first.
 - It does not make automation safe or permitted by a third-party platform.
 
 ## Current Tool Surface
 
-The source build currently includes read-focused MCP tools for:
+The source build currently includes MCP tools for:
 
 - profile reads;
 - company reads;
@@ -60,10 +60,17 @@ The source build currently includes read-focused MCP tools for:
 - mutual-connection lookup;
 - feed reads;
 - conversation listing;
-- conversation reading.
+- conversation reading;
+- sending a message (the only write action).
 
 Opening a conversation can mark it as read on the target site, the same as if the
 user opened it manually.
+
+Sending a message is gated. It only targets a 1st-degree connection, drives the real
+UI the way a human would, and confirms the recipient with the user before sending —
+through the client's confirmation dialog where supported (e.g. Claude Code), or a
+two-step approval in chat on clients without one (e.g. Claude Desktop). The single
+exception is an exact, unambiguous 1st-degree name match, which is sent directly.
 
 ## Local Development
 

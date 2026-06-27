@@ -521,6 +521,22 @@ export function isDegreeOrSeparator(line: string): boolean {
 }
 
 /**
+ * The connection-degree number from a top-card badge ("1st"/"2nd"/"3rd", possibly
+ * bulleted like "· 1st"). Scans the short lines after the name. Undefined for self,
+ * out-of-network, or a localized badge we can't read as a digit (English-only — a
+ * best-effort signal, not a guarantee). Bounded length + the ordinal suffix keep
+ * it from matching a number inside a real headline.
+ */
+export function degreeFromTopCard(lines: string[]): number | undefined {
+  for (const line of lines) {
+    if (line.length > 20) continue
+    const m = line.match(/(?:^|[^\d])([123])(?:st|nd|rd)\b/i)
+    if (m) return Number(m[1])
+  }
+  return undefined
+}
+
+/**
  * The about-card innerText leads with the localized section title ("About" /
  * "על אודות") and may trail with a "…see more" expander. Drop both, keep the
  * body. Language-agnostic: the title is the first line; the expander is a short
@@ -546,7 +562,9 @@ export function parseProfile(raw: RawProfile): Profile {
   // After the name, other people's profiles include a connection-degree badge
   // ("· 3rd" / "· שלישית") and bullet separators. Drop those; the first two
   // remaining lines are the headline and location.
-  const rest = lines.slice(1).filter((l) => !isDegreeOrSeparator(l))
+  const afterName = lines.slice(1)
+  const rest = afterName.filter((l) => !isDegreeOrSeparator(l))
+  const connectionDegree = degreeFromTopCard(afterName)
 
   const experience = segmentEntities(raw.experienceCardLines ?? [])
     .map(parseExperience)
@@ -564,6 +582,7 @@ export function parseProfile(raw: RawProfile): Profile {
     slug: deriveSlug(raw.url),
     headline: rest[0] || undefined,
     location: rest[1] || undefined,
+    connectionDegree,
     imageUrl: raw.imageUrl,
     about: about || undefined,
     currentCompany: current?.company.name ? current.company : undefined,

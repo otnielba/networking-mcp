@@ -32,6 +32,7 @@ export type ActionEvent =
   | 'VOYAGER_CAPTURE'
   | 'PROFILE_CAPTURE_SAVED'
   | 'READ_MESSAGES'
+  | 'SEND_MESSAGE'
 
 /**
  * Optional persistence sink (the SQLite action_log). Set once at bootstrap; kept

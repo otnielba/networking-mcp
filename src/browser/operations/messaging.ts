@@ -1,5 +1,6 @@
 import type { Page, Response } from 'playwright-core'
 import { classifyUrl, type PageState } from '../state'
+import { humanPause } from './pacing'
 
 const LINKEDIN = 'https://www.linkedin.com'
 const INBOX = `${LINKEDIN}/messaging/`
@@ -31,12 +32,6 @@ export interface CollectConversationsOptions {
    */
   targetBatches?: number
   maxScrolls?: number
-}
-
-/** Sleep with a small uniform jitter around `ms` (human pacing, never fixed). */
-function humanPause(page: Page, ms: number): Promise<void> {
-  const jitter = ms * 0.4
-  return page.waitForTimeout(ms - jitter + Math.random() * (jitter * 2))
 }
 
 /**

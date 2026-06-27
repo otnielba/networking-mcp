@@ -194,3 +194,20 @@ export function parseCompanySearchResults(html: string): CompanyRef[] {
     return { url, name: r.name, universalName: r.slug, urn }
   })
 }
+
+/**
+ * Dedupe CompanyRefs across paged search results, keeping rank order (first
+ * occurrence wins). Keyed by `urn` (authoritative when present), falling back to
+ * `universalName` then `url` — the company analogue of `dedupeProfiles`.
+ */
+export function dedupeCompanies(refs: CompanyRef[]): CompanyRef[] {
+  const seen = new Set<string>()
+  const out: CompanyRef[] = []
+  for (const r of refs) {
+    const key = r.urn ?? r.universalName ?? r.url
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push(r)
+  }
+  return out
+}

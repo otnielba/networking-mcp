@@ -1,12 +1,11 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 import type { AppDeps } from '../../deps'
-import { fetchPeopleSearch } from '../../../browser/operations/search'
+import { fetchPeopleSearchPaged } from '../../../browser/operations/search'
 import { fetchProfileUrn, isSupportedProfileTarget } from '../../../browser/operations/profile'
-import { parseSearchResults } from '../../../domain/search'
+import { parseSearchResults, dedupeProfiles } from '../../../domain/search'
 import { needsHuman } from '../../../browser/state'
 import { logAction } from '../../logging/logger'
-import { cachedHandler, TTL } from '../cache'
 
 /** ProfileRef — the lightweight identity card every people surface yields. */
 const ProfileRefShape = {
@@ -72,10 +71,11 @@ export function registerGetMutualConnections(server: McpServer, deps: AppDeps): 
           .number()
           .int()
           .min(1)
-          .max(10)
+          .max(50)
           .optional()
-          .describe('Max results to return (1–10, one page). Defaults to all results on the first page.'),
-        refresh: z.boolean().optional().describe('Bypass the 1h cache and re-fetch live.')
+          .describe(
+            'Max results to return (1–50). Omit or pass ≤10 for just the first page (~10, one fetch). Higher values page through additional mutual connections (up to 5 pages) with human-like pacing — slower, and best used only when the first page is not enough.'
+          )
       },
       outputSchema: {
         status: z.enum(['ok', 'needs_human', 'unavailable']),
@@ -86,11 +86,12 @@ export function registerGetMutualConnections(server: McpServer, deps: AppDeps): 
       },
       annotations: { readOnlyHint: true, openWorldHint: true }
     },
-    cachedHandler(
-      deps.store,
-      TTL.mutuals,
-      ({ target, keywords, limit }) => `mutuals:${JSON.stringify({ target: target.trim().toLowerCase(), keywords, limit })}`,
-      async ({ target, keywords, limit }) => {
+    // Mutual connections are never cached (policy: only person/company profiles
+    // are): the list shifts with the keyword filter and paging, so reads run live.
+    async ({ target, keywords, limit }) => {
+      // Default (no limit, or ≤10) is a single page; >10 pages through up to 5.
+      const maxPages = limit ? Math.min(5, Math.ceil(limit / 10)) : 1
+
       const { loggedIn, result } = await deps.queue.enqueue(() =>
         deps.session.withFreshContext(async (page) => {
           // A raw URN target skips the resolve fetch; otherwise one raw GET of the
@@ -99,10 +100,12 @@ export function registerGetMutualConnections(server: McpServer, deps: AppDeps): 
           const resolved = direct ? { state: 'AUTHENTICATED' as const, urn: direct } : await fetchProfileUrn(page.context(), target)
           if (resolved.state !== 'AUTHENTICATED') return { urn: null, state: resolved.state, search: null }
           if (!resolved.urn) return { urn: null, state: resolved.state, search: null }
-          const search = await fetchPeopleSearch(page, keywords ?? '', {
-            network: [1],
-            connectionOf: [resolved.urn]
-          })
+          const search = await fetchPeopleSearchPaged(
+            page,
+            keywords ?? '',
+            { network: [1], connectionOf: [resolved.urn] },
+            maxPages
+          )
           return { urn: resolved.urn, state: resolved.state, search }
         })
       )
@@ -125,7 +128,7 @@ export function registerGetMutualConnections(server: McpServer, deps: AppDeps): 
       }
 
       const search = result?.search
-      if (!search || search.state !== 'AUTHENTICATED' || !search.html) {
+      if (!search || search.state !== 'AUTHENTICATED' || !search.htmls.length) {
         const state = search?.state ?? result?.state
         if (state && needsHuman(state)) {
           return reply({
@@ -139,7 +142,7 @@ export function registerGetMutualConnections(server: McpServer, deps: AppDeps): 
         })
       }
 
-      let results = parseSearchResults(search.html)
+      let results = dedupeProfiles(search.htmls.flatMap(parseSearchResults))
       if (typeof limit === 'number') results = results.slice(0, limit)
 
       logAction('TOOL_CALL', {
@@ -150,6 +153,6 @@ export function registerGetMutualConnections(server: McpServer, deps: AppDeps): 
       })
 
       return reply({ status: 'ok', results, count: results.length, urn: result!.urn! })
-    })
+    }
   )
 }

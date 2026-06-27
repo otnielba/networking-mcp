@@ -1,7 +1,8 @@
 import { describe, it, expect } from 'vitest'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { parseSearchResults } from './search'
+import { parseSearchResults, dedupeProfiles } from './search'
+import type { ProfileRef } from './profile'
 
 /**
  * Build a people-search results document from synthetic flight rows — the same
@@ -100,6 +101,29 @@ describe('parseSearchResults — synthetic flight (committed)', () => {
 
   it('returns [] for a document with no flight payload', () => {
     expect(parseSearchResults('<html><body>nope</body></html>')).toEqual([])
+  })
+})
+
+describe('dedupeProfiles', () => {
+  const ref = (over: Partial<ProfileRef>): ProfileRef => ({ url: 'u', name: 'n', ...over })
+
+  it('drops repeats by urn, keeping first-seen rank order', () => {
+    const out = dedupeProfiles([
+      ref({ name: 'A', urn: 'ACoA1' }),
+      ref({ name: 'B', urn: 'ACoA2' }),
+      ref({ name: 'A again', urn: 'ACoA1' })
+    ])
+    expect(out.map((r) => r.name)).toEqual(['A', 'B'])
+  })
+
+  it('falls back to slug then url when urn is absent', () => {
+    const out = dedupeProfiles([
+      ref({ name: 'A', slug: 'a', url: 'x' }),
+      ref({ name: 'A dup', slug: 'a', url: 'y' }),
+      ref({ name: 'C', url: 'z' }),
+      ref({ name: 'C dup', url: 'z' })
+    ])
+    expect(out.map((r) => r.name)).toEqual(['A', 'C'])
   })
 })
 

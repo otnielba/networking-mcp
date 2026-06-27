@@ -1,7 +1,8 @@
 import { describe, it, expect } from 'vitest'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { parseCompanySearchResults } from './company-search'
+import { parseCompanySearchResults, dedupeCompanies } from './company-search'
+import type { CompanyRef } from './company'
 
 /**
  * Build a company-search results document from synthetic flight rows — the same
@@ -120,5 +121,28 @@ describe.skipIf(!existsSync(realFixture))('parseCompanySearchResults — real ca
     const showcase = results.find((r) => r.name === 'AI Infrastructure Engineering')
     expect(showcase?.urn).toBe('107673920')
     expect(showcase?.url).toBe('https://www.linkedin.com/company/107673920/')
+  })
+})
+
+describe('dedupeCompanies', () => {
+  const ref = (over: Partial<CompanyRef>): CompanyRef => ({ url: 'u', name: 'n', ...over })
+
+  it('drops repeats by urn, keeping first-seen rank order', () => {
+    const out = dedupeCompanies([
+      ref({ name: 'A', urn: '1' }),
+      ref({ name: 'B', urn: '2' }),
+      ref({ name: 'A again', urn: '1' })
+    ])
+    expect(out.map((r) => r.name)).toEqual(['A', 'B'])
+  })
+
+  it('falls back to universalName then url when urn is absent', () => {
+    const out = dedupeCompanies([
+      ref({ name: 'A', universalName: 'a', url: 'x' }),
+      ref({ name: 'A dup', universalName: 'a', url: 'y' }),
+      ref({ name: 'C', url: 'z' }),
+      ref({ name: 'C dup', url: 'z' })
+    ])
+    expect(out.map((r) => r.name)).toEqual(['A', 'C'])
   })
 })

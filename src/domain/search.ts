@@ -239,3 +239,21 @@ export function parseSearchResults(html: string): ProfileRef[] {
   }
   return results
 }
+
+/**
+ * Dedupe ProfileRefs across paged search results, keeping LinkedIn's rank order
+ * (first occurrence wins). Keyed by `urn` (authoritative when present), falling
+ * back to `slug` then `url` — the same key the paginator uses to decide it has
+ * reached the end of the list.
+ */
+export function dedupeProfiles(refs: ProfileRef[]): ProfileRef[] {
+  const seen = new Set<string>()
+  const out: ProfileRef[] = []
+  for (const r of refs) {
+    const key = r.urn ?? r.slug ?? r.url
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push(r)
+  }
+  return out
+}

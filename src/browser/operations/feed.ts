@@ -1,5 +1,6 @@
 import type { Page, Response } from 'playwright-core'
 import { classifyUrl, type PageState } from '../state'
+import { humanPause } from './pacing'
 
 const LINKEDIN = 'https://www.linkedin.com'
 
@@ -23,13 +24,6 @@ export interface CollectFeedOptions {
   targetBatches?: number
   /** Hard cap on scroll steps regardless of yield. */
   maxScrolls?: number
-}
-
-/** Sleep with a small uniform jitter around `ms` (human pacing, never fixed). */
-function humanPause(page: Page, ms: number): Promise<void> {
-  const jitter = ms * 0.4
-  const delay = ms - jitter + Math.random() * (jitter * 2)
-  return page.waitForTimeout(delay)
 }
 
 /**

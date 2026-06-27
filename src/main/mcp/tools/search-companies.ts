@@ -1,12 +1,11 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 import type { AppDeps } from '../../deps'
-import { fetchCompanySearch } from '../../../browser/operations/company-search'
-import { parseCompanySearchResults } from '../../../domain/company-search'
+import { fetchCompanySearchPaged } from '../../../browser/operations/company-search'
+import { parseCompanySearchResults, dedupeCompanies } from '../../../domain/company-search'
 import { resolveCompanySize, resolveIndustry, resolveGeo } from '../../../domain/company-filters'
 import { needsHuman } from '../../../browser/state'
 import { logAction } from '../../logging/logger'
-import { cachedHandler, TTL } from '../cache'
 
 /** CompanyRef — the lightweight org identity card, the company analogue of ProfileRef. */
 const CompanyRefShape = {
@@ -51,8 +50,9 @@ export function registerSearchCompanies(server: McpServer, deps: AppDeps): void 
     {
       title: 'Search Networking Companies',
       description:
-        'Search Networking for companies/organizations by keywords (name, industry, focus…), optionally filtered by industry, location (HQ), and company size. Returns a ranked list of matching companies — each a lightweight reference with the company name, its vanity handle (`universalName`), the company URN, and the canonical company `url`. Pass a result to get_company for the full record (industry, size, HQ, followers, about). Read-only. ' +
-        'Presentation: render the results as a clean list of text cards — for each, the company name as a markdown link to `url`. Then suggest get_company on the promising ones for full detail. If `unresolvedFilters` is non-empty, tell the user which filter values were not recognized.',
+        'Search Networking for companies/organizations, optionally filtered by industry, location (HQ), and company size. Returns a ranked list of matching companies — each a lightweight reference with the company name, its vanity handle (`universalName`), the company URN, and the canonical company `url`. Pass a result to get_company for the full record (industry, size, HQ, followers, about). Read-only. ' +
+        'CHOOSING FILTERS — prefer structured filters over keywords for a CATEGORY/SEGMENT query. "20 Israeli cyber companies" → industry: ["cyber security"], location: ["Israel"] with EMPTY/short keywords — NOT keywords: "cyber". Keyword search matches the literal string and returns noise (multinationals with a local office, consultancies, MSSPs, job boards). Use `keywords` only for a specific company NAME, or a niche with no matching industry. ' +
+        'Presentation: render the results as a clean list of text cards — for each, the company name as a markdown link to `url`. Then suggest get_company on the promising ones for full detail. If `unresolvedFilters` is non-empty, tell the user which filter values were not recognized (and retry with a corrected industry/location name rather than falling back to keywords).',
       inputSchema: {
         keywords: z
           .string()
@@ -73,10 +73,11 @@ export function registerSearchCompanies(server: McpServer, deps: AppDeps): void 
           .number()
           .int()
           .min(1)
-          .max(10)
+          .max(50)
           .optional()
-          .describe('Max results to return (1–10, one page). Defaults to all results on the first page.'),
-        refresh: z.boolean().optional().describe('Bypass the 1h cache and re-run the search live.')
+          .describe(
+            'Max results to return (1–50). Omit or pass ≤10 for just the first page (~10, one fetch). Higher values page through additional results (up to 5 pages) with human-like pacing — slower, and best used only when the first page is not enough.'
+          )
       },
       outputSchema: {
         status: z.enum(['ok', 'needs_human', 'unavailable']),
@@ -88,12 +89,9 @@ export function registerSearchCompanies(server: McpServer, deps: AppDeps): void 
       },
       annotations: { readOnlyHint: true, openWorldHint: true }
     },
-    cachedHandler(
-      deps.store,
-      TTL.search,
-      ({ keywords, industry, location, companySize, limit }) =>
-        'search_companies:' + JSON.stringify({ keywords, industry, location, companySize, limit }),
-      async ({ keywords, industry, location, companySize, limit }) => {
+    // Search results are never cached (policy: only person/company profiles are):
+    // results shift with query, filters, and paging, so every call reads live.
+    async ({ keywords, industry, location, companySize, limit }) => {
       // Resolve human filter names → network tokens; collect anything unresolvable.
       const unresolved: string[] = []
       const sizeCodes: string[] = []
@@ -116,8 +114,11 @@ export function registerSearchCompanies(server: McpServer, deps: AppDeps): void 
       }
       const filters = { size: sizeCodes, industry: industryIds, geo: geoIds }
 
+      // Default (no limit, or ≤10) is a single page; >10 pages through up to 5.
+      const maxPages = limit ? Math.min(5, Math.ceil(limit / 10)) : 1
+
       const { loggedIn, result } = await deps.queue.enqueue(() =>
-        deps.session.withFreshContext((page) => fetchCompanySearch(page, keywords, filters))
+        deps.session.withFreshContext((page) => fetchCompanySearchPaged(page, keywords, filters, maxPages))
       )
 
       if (!loggedIn) {
@@ -129,7 +130,7 @@ export function registerSearchCompanies(server: McpServer, deps: AppDeps): void 
 
       logAction('STATE_CLASSIFIED', { where: 'search_companies', state: result?.state })
 
-      if (!result || result.state !== 'AUTHENTICATED' || !result.html) {
+      if (!result || result.state !== 'AUTHENTICATED' || !result.htmls.length) {
         if (result && needsHuman(result.state)) {
           return reply({
             status: 'needs_human',
@@ -142,7 +143,7 @@ export function registerSearchCompanies(server: McpServer, deps: AppDeps): void 
         })
       }
 
-      let results = parseCompanySearchResults(result.html)
+      let results = dedupeCompanies(result.htmls.flatMap(parseCompanySearchResults))
       if (typeof limit === 'number') results = results.slice(0, limit)
 
       const appliedFilters: Record<string, string[]> = {}
@@ -159,6 +160,6 @@ export function registerSearchCompanies(server: McpServer, deps: AppDeps): void 
         ...(Object.keys(appliedFilters).length ? { appliedFilters } : {}),
         ...(unresolved.length ? { unresolvedFilters: unresolved } : {})
       })
-    })
+    }
   )
 }

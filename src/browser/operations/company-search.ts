@@ -1,6 +1,7 @@
 import type { Page } from 'playwright-core'
 import { classifyUrl, type PageState } from '../state'
 import { parseCompanySearchResults } from '../../domain/company-search'
+import { humanPause, PAGE_GAP_MS } from './pacing'
 
 const LINKEDIN = 'https://www.linkedin.com'
 
@@ -16,6 +17,12 @@ export interface CompanySearchFilters {
   industry?: number[]
   /** Numeric geo ids, already resolved. Multiple = OR. */
   geo?: string[]
+  /**
+   * 1-based results page. Omitted or 1 = the first page (no `page` param, so
+   * page-1 URLs stay byte-identical to the single-fetch path). 2+ appends
+   * `&page=N`.
+   */
+  page?: number
 }
 
 /**
@@ -32,6 +39,7 @@ export function buildCompanySearchUrl(keywords: string, filters: CompanySearchFi
   if (filters.size?.length) params.set('companySize', JSON.stringify([...new Set(filters.size)]))
   if (filters.industry?.length) params.set('industryCompanyVertical', JSON.stringify([...new Set(filters.industry.map(String))]))
   if (filters.geo?.length) params.set('companyHqGeo', JSON.stringify([...new Set(filters.geo)]))
+  if (filters.page && filters.page > 1) params.set('page', String(filters.page))
   return `${LINKEDIN}/search/results/companies/?${params.toString()}`
 }
 
@@ -59,6 +67,49 @@ export async function fetchCompanySearch(page: Page, keywords: string, filters: 
   } catch {
     return { state: 'UNKNOWN', html: null }
   }
+}
+
+export interface PagedCompanySearchResult {
+  /** AUTHENTICATED when page 1 fetched cleanly; otherwise the first blocking state. */
+  state: PageState
+  /** Raw results-page HTML for each page fetched, in order. */
+  htmls: string[]
+}
+
+/**
+ * Fetch up to `maxPages` consecutive company-search pages within ONE browser
+ * context, paced like a human (jittered `PAGE_GAP_MS` between pages). The
+ * company analogue of `fetchPeopleSearchPaged`: same early-stop rules
+ * (non-AUTHENTICATED page, no new results, or `maxPages`). Parsing here only
+ * gates the loop; the caller re-parses and dedupes the returned htmls.
+ */
+export async function fetchCompanySearchPaged(
+  page: Page,
+  keywords: string,
+  filters: CompanySearchFilters,
+  maxPages: number
+): Promise<PagedCompanySearchResult> {
+  const htmls: string[] = []
+  const seen = new Set<string>()
+  let state: PageState = 'UNKNOWN'
+
+  for (let n = 1; n <= maxPages; n++) {
+    if (n > 1) await humanPause(page, PAGE_GAP_MS)
+    const res = await fetchCompanySearch(page, keywords, { ...filters, page: n })
+    if (n === 1) state = res.state
+    if (res.state !== 'AUTHENTICATED' || !res.html) break
+
+    const refs = parseCompanySearchResults(res.html)
+    const fresh = refs.filter((r) => !seen.has(r.urn ?? r.universalName ?? r.url))
+    // Page 1 is always kept (even zero results = valid "no matches"); a later
+    // page that adds nothing ends the run.
+    if (n > 1 && !fresh.length) break
+    for (const r of refs) seen.add(r.urn ?? r.universalName ?? r.url)
+    htmls.push(res.html)
+    if (!fresh.length) break
+  }
+
+  return { state, htmls }
 }
 
 /**

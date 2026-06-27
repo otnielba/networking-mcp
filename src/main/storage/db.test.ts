@@ -1,4 +1,7 @@
 import { describe, it, expect } from 'vitest'
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { openStore } from './db'
 
 describe('openStore — cache', () => {
@@ -26,6 +29,31 @@ describe('openStore — cache', () => {
     const store = openStore(':memory:', () => 0)
     expect(store.cacheGet('nope')).toBeNull()
     store.close()
+  })
+
+  it('sweepExpiredCache purges only expired rows (not live or unread ones)', () => {
+    let t = 1000
+    const store = openStore(':memory:', () => t)
+    store.cacheSet('profile:expired', { a: 1 }, 1000) // expires at 2000
+    store.cacheSet('profile:live', { a: 2 }, 10_000) // expires at 11_000
+
+    t = 5000 // past the first TTL, before the second
+    expect(store.sweepExpiredCache()).toBe(1)
+    expect(store.stats().cacheCount).toBe(1)
+    expect(store.cacheGet('profile:live')).toEqual({ a: 2 })
+    store.close()
+  })
+
+  it('purges already-expired rows on open', () => {
+    // Seed an entry, then reopen the SAME file with a clock past its expiry.
+    const file = join(mkdtempSync(join(tmpdir(), 'lmcp-db-')), 'store.db')
+    const first = openStore(file, () => 1000)
+    first.cacheSet('profile:stale', { a: 1 }, 1000) // expires at 2000
+    first.close()
+
+    const second = openStore(file, () => 9999) // opens past expiry → sweeps
+    expect(second.stats().cacheCount).toBe(0)
+    second.close()
   })
 })
 

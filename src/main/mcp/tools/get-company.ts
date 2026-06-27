@@ -1,7 +1,7 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 import type { AppDeps } from '../../deps'
-import { fetchCompany } from '../../../browser/operations/company'
+import { fetchCompany, resolveCompanyUniversalName } from '../../../browser/operations/company'
 import { parseCompany } from '../../../domain/company'
 import { needsHuman } from '../../../browser/state'
 import { logAction } from '../../logging/logger'
@@ -76,7 +76,9 @@ export function registerGetCompany(server: McpServer, deps: AppDeps): void {
       },
       annotations: { readOnlyHint: true, openWorldHint: true }
     },
-    cachedHandler(deps.store, TTL.company, ({ target }) => `company:${target.trim().toLowerCase()}`, async ({ target }) => {
+    // Key on the company slug (universalName) so a URL, a /company/<slug> path,
+    // and a bare handle of the same company all share one 24h cache entry.
+    cachedHandler(deps.store, TTL.company, ({ target }) => `company:${resolveCompanyUniversalName(target).toLowerCase()}`, async ({ target }) => {
       const { loggedIn, result } = await deps.queue.enqueue(() =>
         deps.session.withFreshContext((page) => fetchCompany(page, target))
       )

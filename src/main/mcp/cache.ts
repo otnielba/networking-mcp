@@ -1,16 +1,17 @@
 import type { Store } from '../storage/db'
 
 /**
- * Cache TTLs per read surface (S6). Conservative on purpose (ROADMAP decision
- * point #5): research surfaces that change slowly are cached; time-sensitive
- * surfaces (feed, messaging) are intentionally NOT cached so a read is always
- * live. A `refresh: true` tool arg bypasses the cache when the user wants fresh.
+ * Cache TTLs per read surface (S6). Policy: cache ONLY the two stable entity
+ * profiles — a person profile and a company profile — for 24h, keyed by their
+ * LinkedIn slug. Everything else is always read live and never cached:
+ * time-sensitive surfaces (feed, messaging) and ranked/parameterized result
+ * lists (people/company search, mutual connections) whose results shift with
+ * query, filters, and paging. A `refresh: true` arg bypasses the cache on the
+ * two cached tools.
  */
 export const TTL = {
   profile: 24 * 60 * 60 * 1000,
-  company: 24 * 60 * 60 * 1000,
-  search: 60 * 60 * 1000,
-  mutuals: 60 * 60 * 1000
+  company: 24 * 60 * 60 * 1000
 } as const
 
 /**

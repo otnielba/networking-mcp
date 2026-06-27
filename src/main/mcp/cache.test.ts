@@ -11,6 +11,7 @@ function memoryStore(): Store {
     cacheSet(key: string, value: unknown): void {
       values.set(key, value)
     },
+    sweepExpiredCache: () => 0,
     logEvent(): void {},
     recentLogs: () => [],
     stats: () => ({ cacheCount: values.size, logCount: 0 }),

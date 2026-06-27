@@ -1,13 +1,12 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 import type { AppDeps } from '../../deps'
-import { fetchPeopleSearch } from '../../../browser/operations/search'
+import { fetchPeopleSearchPaged } from '../../../browser/operations/search'
 import { resolveCompanyId } from '../../../browser/operations/company-search'
-import { parseSearchResults } from '../../../domain/search'
+import { parseSearchResults, dedupeProfiles } from '../../../domain/search'
 import { resolveGeo } from '../../../domain/company-filters'
 import { needsHuman } from '../../../browser/state'
 import { logAction } from '../../logging/logger'
-import { cachedHandler, TTL } from '../cache'
 
 /** ProfileRef — the lightweight identity card every people surface yields. */
 const ProfileRefShape = {
@@ -83,10 +82,11 @@ export function registerSearchPeople(server: McpServer, deps: AppDeps): void {
           .number()
           .int()
           .min(1)
-          .max(10)
+          .max(50)
           .optional()
-          .describe('Max results to return (1–10, one page). Defaults to all results on the first page.'),
-        refresh: z.boolean().optional().describe('Bypass the 1h cache and re-run the search live.')
+          .describe(
+            'Max results to return (1–50). Omit or pass ≤10 for just the first page (~10, one fetch). Higher values page through additional results (up to 5 pages) with human-like pacing — slower, and best used only when the first page is not enough.'
+          )
       },
       outputSchema: {
         status: z.enum(['ok', 'needs_human', 'unavailable']),
@@ -98,13 +98,9 @@ export function registerSearchPeople(server: McpServer, deps: AppDeps): void {
       },
       annotations: { readOnlyHint: true, openWorldHint: true }
     },
-    cachedHandler(
-      deps.store,
-      TTL.search,
-      ({ keywords, network, firstName, lastName, title, location, currentCompany, pastCompany, limit }) =>
-        'search_people:' +
-        JSON.stringify({ keywords, network, firstName, lastName, title, location, currentCompany, pastCompany, limit }),
-      async ({ keywords, network, firstName, lastName, title, location, currentCompany, pastCompany, limit }) => {
+    // Search results are never cached (policy: only person/company profiles are):
+    // results shift with query, filters, and paging, so every call reads live.
+    async ({ keywords, network, firstName, lastName, title, location, currentCompany, pastCompany, limit }) => {
       // Location resolves purely (curated geo table); company names need a live
       // company search, so they resolve inside the fresh context below.
       const unresolved: string[] = []
@@ -116,6 +112,9 @@ export function registerSearchPeople(server: McpServer, deps: AppDeps): void {
       }
       const currentCompanyIds: string[] = []
       const pastCompanyIds: string[] = []
+
+      // Default (no limit, or ≤10) is a single page; >10 pages through up to 5.
+      const maxPages = limit ? Math.min(5, Math.ceil(limit / 10)) : 1
 
       const { loggedIn, result } = await deps.queue.enqueue(() =>
         deps.session.withFreshContext(async (page) => {
@@ -129,15 +128,20 @@ export function registerSearchPeople(server: McpServer, deps: AppDeps): void {
             if (id) pastCompanyIds.push(id)
             else unresolved.push(`pastCompany:${term}`)
           }
-          return fetchPeopleSearch(page, keywords, {
-            network,
-            firstName,
-            lastName,
-            title,
-            geoUrn: geoIds,
-            currentCompany: currentCompanyIds,
-            pastCompany: pastCompanyIds
-          })
+          return fetchPeopleSearchPaged(
+            page,
+            keywords,
+            {
+              network,
+              firstName,
+              lastName,
+              title,
+              geoUrn: geoIds,
+              currentCompany: currentCompanyIds,
+              pastCompany: pastCompanyIds
+            },
+            maxPages
+          )
         })
       )
 
@@ -150,7 +154,7 @@ export function registerSearchPeople(server: McpServer, deps: AppDeps): void {
 
       logAction('STATE_CLASSIFIED', { where: 'search_people', state: result?.state })
 
-      if (!result || result.state !== 'AUTHENTICATED' || !result.html) {
+      if (!result || result.state !== 'AUTHENTICATED' || !result.htmls.length) {
         if (result && needsHuman(result.state)) {
           return reply({
             status: 'needs_human',
@@ -163,7 +167,7 @@ export function registerSearchPeople(server: McpServer, deps: AppDeps): void {
         })
       }
 
-      let results = parseSearchResults(result.html)
+      let results = dedupeProfiles(result.htmls.flatMap(parseSearchResults))
       if (typeof limit === 'number') results = results.slice(0, limit)
 
       const appliedFilters: Record<string, string[]> = {}
@@ -189,6 +193,6 @@ export function registerSearchPeople(server: McpServer, deps: AppDeps): void {
         ...(Object.keys(appliedFilters).length ? { appliedFilters } : {}),
         ...(unresolved.length ? { unresolvedFilters: unresolved } : {})
       })
-    })
+    }
   )
 }

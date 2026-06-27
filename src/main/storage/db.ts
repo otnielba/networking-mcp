@@ -24,6 +24,8 @@ export interface Store {
   cacheGet<T>(key: string): T | null
   /** Upsert a value with a time-to-live in ms. */
   cacheSet(key: string, value: unknown, ttlMs: number): void
+  /** Delete every expired cache row; returns how many were purged. */
+  sweepExpiredCache(): number
   /** Append a structured action-log event. */
   logEvent(event: string, fields: Record<string, unknown>, ts?: number): void
   /** Most-recent log rows, newest first. */
@@ -65,6 +67,7 @@ export function openStore(dbPath: string, now: () => number = Date.now): Store {
 
   const selCache = db.prepare('SELECT value, expires_at FROM cache WHERE key = ?')
   const delCache = db.prepare('DELETE FROM cache WHERE key = ?')
+  const sweepCache = db.prepare('DELETE FROM cache WHERE expires_at <= ?')
   const upsertCache = db.prepare(
     'INSERT INTO cache (key, value, expires_at) VALUES (?, ?, ?) ' +
       'ON CONFLICT(key) DO UPDATE SET value = excluded.value, expires_at = excluded.expires_at'
@@ -73,6 +76,11 @@ export function openStore(dbPath: string, now: () => number = Date.now): Store {
   const selLogs = db.prepare('SELECT id, ts, event, fields FROM action_log ORDER BY id DESC LIMIT ?')
   const countCache = db.prepare('SELECT COUNT(*) AS n FROM cache')
   const countLog = db.prepare('SELECT COUNT(*) AS n FROM action_log')
+
+  // Cache rows are only dropped lazily (on a re-read of the same key), so a key
+  // written once and never re-requested would linger forever. Purge everything
+  // already expired on open; the daemon also sweeps periodically (see index.ts).
+  sweepCache.run(now())
 
   return {
     cacheGet<T>(key: string): T | null {
@@ -90,6 +98,9 @@ export function openStore(dbPath: string, now: () => number = Date.now): Store {
     },
     cacheSet(key: string, value: unknown, ttlMs: number): void {
       upsertCache.run(key, JSON.stringify(value), now() + ttlMs)
+    },
+    sweepExpiredCache(): number {
+      return Number(sweepCache.run(now()).changes ?? 0)
     },
     logEvent(event: string, fields: Record<string, unknown>, ts = now()): void {
       insLog.run(ts, event, JSON.stringify(fields ?? {}))
